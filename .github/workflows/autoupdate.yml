@@ -18,10 +18,25 @@ jobs:
 
       - name: Fetch latest release assets and parse version/build
         id: latest_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # 1. Get information about the latest release
-          RELEASE_JSON=$(curl -s https://api.github.com/repos/amagovpt/autenticacao.gov/releases/latest)
-          
+          # 1. Get information about the latest release.
+          # Authenticated to avoid the unauthenticated rate limit on shared runners,
+          # and fail loudly if the API does not return a release with assets.
+          RELEASE_JSON=$(curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/amagovpt/autenticacao.gov/releases/latest) || {
+              echo "::error title=GitHub API request failed::Could not fetch the latest upstream release."
+              exit 1
+            }
+          if ! echo "$RELEASE_JSON" | jq -e '.assets | type == "array"' >/dev/null 2>&1; then
+            API_MESSAGE=$(echo "$RELEASE_JSON" | jq -r '.message // "response has no assets array"' 2>/dev/null || echo "unparseable response")
+            echo "::error title=Unexpected GitHub API response::$API_MESSAGE"
+            exit 1
+          fi
+
           # Check whether the tag is a pre-release
           TAG_NAME=$(echo "$RELEASE_JSON" | jq -r '.tag_name')
           if echo "$TAG_NAME" | grep -iE 'beta|rc|alpha|dev|preview'; then
